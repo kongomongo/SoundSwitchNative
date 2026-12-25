@@ -23,6 +23,11 @@
 #pragma comment(lib, "shlwapi.lib")
 #pragma comment(lib, "advapi32.lib")
 
+// Resource ID from app.rc (embedded application icon)
+#ifndef IDI_APPICON
+#define IDI_APPICON 101
+#endif
+
 static const CLSID CLSID_CPolicyConfigClient =
 {
     0x870AF99C, 0x171D, 0x4F9E,
@@ -130,7 +135,8 @@ public:
         std::vector<Device> result;
         if (!enumerator_) return result;
         IMMDeviceCollection* collection = nullptr;
-        if (FAILED(enumerator_->EnumAudioEndpoints(flow, DEVICE_STATE_ACTIVE, &collection))) return result;
+        if (FAILED(enumerator_->EnumAudioEndpoints(flow, DEVICE_STATE_ACTIVE, &collection)))
+            return result;
         UINT count = 0;
         collection->GetCount(&count);
         for (UINT i = 0; i < count; ++i) {
@@ -141,9 +147,11 @@ public:
             std::wstring name = L"(unnamed audio device)";
             if (SUCCEEDED(device->GetId(&id))) {
                 if (SUCCEEDED(device->OpenPropertyStore(STGM_READ, &props))) {
-                    PROPVARIANT value; PropVariantInit(&value);
+                    PROPVARIANT value;
+                    PropVariantInit(&value);
                     if (SUCCEEDED(props->GetValue(PKEY_Device_FriendlyName, &value)) &&
-                        value.vt == VT_LPWSTR && value.pwszVal) name = value.pwszVal;
+                        value.vt == VT_LPWSTR && value.pwszVal)
+                        name = value.pwszVal;
                     PropVariantClear(&value);
                     props->Release();
                 }
@@ -547,7 +555,6 @@ void SwitchNext(EDataFlow flow) {
                        : (static_cast<size_t>(it - candidates.begin()) + 1) % candidates.size();
 
     HRESULT hr = g_audio->SetDefault(candidates[index]);
-
     if (FAILED(hr)) ShowError(hr);
 }
 
@@ -946,11 +953,22 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     // Persist any newly discovered devices
     SaveConfig();
 
+    // Load embedded app icon (falls back to default application icon)
+    HICON hIcon = static_cast<HICON>(LoadImageW(
+        instance, MAKEINTRESOURCEW(IDI_APPICON), IMAGE_ICON,
+        GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), 0));
+    HICON hIconSm = static_cast<HICON>(LoadImageW(
+        instance, MAKEINTRESOURCEW(IDI_APPICON), IMAGE_ICON,
+        GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0));
+    if (!hIcon)   hIcon   = LoadIconW(nullptr, IDI_APPLICATION);
+    if (!hIconSm) hIconSm = hIcon;
+
     const wchar_t* className = L"SoundSwitchNativeWindow";
     WNDCLASSW wc{};
     wc.lpfnWndProc   = WndProc;
     wc.hInstance     = instance;
     wc.lpszClassName = className;
+    wc.hIcon         = hIcon;
     RegisterClassW(&wc);
 
     g_hwnd = CreateWindowExW(0, className, L"SoundSwitch Native", 0,
@@ -965,7 +983,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     nid.uID              = ID_TRAY;
     nid.uFlags           = NIF_MESSAGE | NIF_ICON | NIF_TIP;
     nid.uCallbackMessage = WM_TRAY;
-    nid.hIcon            = LoadIconW(nullptr, IDI_APPLICATION);
+    // Prefer small icon for tray (16x16 / SM_CXSMICON)
+    nid.hIcon            = hIconSm ? hIconSm : hIcon;
     wcscpy_s(nid.szTip, L"SoundSwitch Native");
     Shell_NotifyIconW(NIM_ADD, &nid);
 
