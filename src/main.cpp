@@ -663,6 +663,12 @@ LRESULT CALLBACK HotkeyEditProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
     return CallWindowProcW(g_oldEditProc, hwnd, msg, wParam, lParam);
 }
 
+// CreateWindow expects child control IDs in the HMENU parameter. Widen to
+// pointer size first, otherwise MSVC warns (C4312) on 64-bit builds.
+HMENU ControlId(int id) {
+    return reinterpret_cast<HMENU>(static_cast<INT_PTR>(id));
+}
+
 void PopulateList(HWND list, const std::vector<ConfigDevice>& devices) {
     ListView_DeleteAllItems(list);
     for (size_t i = 0; i < devices.size(); ++i) {
@@ -710,19 +716,19 @@ LRESULT CALLBACK SettingsProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
 
         CreateWindowW(L"STATIC", L"Playback switch:",
                       WS_CHILD | WS_VISIBLE,
-                      20, 65, 120, 18, hwnd, reinterpret_cast<HMENU>(IDC_STATIC_HK_PB), g_inst, nullptr);
+                      20, 65, 120, 18, hwnd, ControlId(IDC_STATIC_HK_PB), g_inst, nullptr);
         HWND hkPb = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", HotkeyToString(g_settings.playbackHk).c_str(),
                         WS_CHILD | WS_VISIBLE | ES_READONLY | ES_CENTER,
-                        150, 62, 180, 24, hwnd, reinterpret_cast<HMENU>(IDC_HK_PLAYBACK_EDIT), g_inst, nullptr);
+                        150, 62, 180, 24, hwnd, ControlId(IDC_HK_PLAYBACK_EDIT), g_inst, nullptr);
         g_oldEditProc = reinterpret_cast<WNDPROC>(SetWindowLongPtrW(hkPb, GWLP_WNDPROC,
                         reinterpret_cast<LONG_PTR>(HotkeyEditProc)));
 
         CreateWindowW(L"STATIC", L"Capture switch:",
                       WS_CHILD | WS_VISIBLE,
-                      20, 95, 120, 18, hwnd, reinterpret_cast<HMENU>(IDC_STATIC_HK_CAP), g_inst, nullptr);
+                      20, 95, 120, 18, hwnd, ControlId(IDC_STATIC_HK_CAP), g_inst, nullptr);
         HWND hkCap = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", HotkeyToString(g_settings.captureHk).c_str(),
                         WS_CHILD | WS_VISIBLE | ES_READONLY | ES_CENTER,
-                        150, 92, 180, 24, hwnd, reinterpret_cast<HMENU>(IDC_HK_CAPTURE_EDIT), g_inst, nullptr);
+                        150, 92, 180, 24, hwnd, ControlId(IDC_HK_CAPTURE_EDIT), g_inst, nullptr);
         SetWindowLongPtrW(hkCap, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(HotkeyEditProc));
 
         CreateWindowW(L"STATIC", L"(Click field, then press the desired key combination)",
@@ -732,13 +738,13 @@ LRESULT CALLBACK SettingsProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
         // Playback devices
         CreateWindowW(L"STATIC", L"Playback devices (order = cycle order)",
                       WS_CHILD | WS_VISIBLE,
-                      12, 155, 300, 18, hwnd, reinterpret_cast<HMENU>(IDC_STATIC_PB), g_inst, nullptr);
+                      12, 155, 300, 18, hwnd, ControlId(IDC_STATIC_PB), g_inst, nullptr);
 
         HWND pbList = CreateWindowExW(WS_EX_CLIENTEDGE, WC_LISTVIEWW, L"",
                                       WS_CHILD | WS_VISIBLE | LVS_REPORT | LVS_SINGLESEL |
                                       LVS_NOCOLUMNHEADER | LVS_SHOWSELALWAYS,
                                       12, 175, 320, 140, hwnd,
-                                      reinterpret_cast<HMENU>(IDC_PLAYBACK_LIST), g_inst, nullptr);
+                                      ControlId(IDC_PLAYBACK_LIST), g_inst, nullptr);
         ListView_SetExtendedListViewStyle(pbList, LVS_EX_CHECKBOXES | LVS_EX_FULLROWSELECT);
         LVCOLUMNW col{};
         col.mask = LVCF_WIDTH;
@@ -748,39 +754,39 @@ LRESULT CALLBACK SettingsProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
 
         CreateWindowW(L"BUTTON", L"Up",
                       WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-                      340, 175, 50, 28, hwnd, reinterpret_cast<HMENU>(IDC_PB_UP), g_inst, nullptr);
+                      340, 175, 50, 28, hwnd, ControlId(IDC_PB_UP), g_inst, nullptr);
         CreateWindowW(L"BUTTON", L"Down",
                       WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-                      340, 210, 50, 28, hwnd, reinterpret_cast<HMENU>(IDC_PB_DOWN), g_inst, nullptr);
+                      340, 210, 50, 28, hwnd, ControlId(IDC_PB_DOWN), g_inst, nullptr);
 
         // Capture devices
         CreateWindowW(L"STATIC", L"Recording devices (order = cycle order)",
                       WS_CHILD | WS_VISIBLE,
-                      12, 330, 300, 18, hwnd, reinterpret_cast<HMENU>(IDC_STATIC_CAP), g_inst, nullptr);
+                      12, 330, 300, 18, hwnd, ControlId(IDC_STATIC_CAP), g_inst, nullptr);
 
         HWND capList = CreateWindowExW(WS_EX_CLIENTEDGE, WC_LISTVIEWW, L"",
                                        WS_CHILD | WS_VISIBLE | LVS_REPORT | LVS_SINGLESEL |
                                        LVS_NOCOLUMNHEADER | LVS_SHOWSELALWAYS,
                                        12, 350, 320, 140, hwnd,
-                                       reinterpret_cast<HMENU>(IDC_CAPTURE_LIST), g_inst, nullptr);
+                                       ControlId(IDC_CAPTURE_LIST), g_inst, nullptr);
         ListView_SetExtendedListViewStyle(capList, LVS_EX_CHECKBOXES | LVS_EX_FULLROWSELECT);
         ListView_InsertColumn(capList, 0, &col);
         PopulateList(capList, g_settings.capture);
 
         CreateWindowW(L"BUTTON", L"Up",
                       WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-                      340, 350, 50, 28, hwnd, reinterpret_cast<HMENU>(IDC_CAP_UP), g_inst, nullptr);
+                      340, 350, 50, 28, hwnd, ControlId(IDC_CAP_UP), g_inst, nullptr);
         CreateWindowW(L"BUTTON", L"Down",
                       WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-                      340, 385, 50, 28, hwnd, reinterpret_cast<HMENU>(IDC_CAP_DOWN), g_inst, nullptr);
+                      340, 385, 50, 28, hwnd, ControlId(IDC_CAP_DOWN), g_inst, nullptr);
 
         // Buttons
         CreateWindowW(L"BUTTON", L"Save",
                       WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON,
-                      200, 510, 90, 30, hwnd, reinterpret_cast<HMENU>(IDC_SAVE), g_inst, nullptr);
+                      200, 510, 90, 30, hwnd, ControlId(IDC_SAVE), g_inst, nullptr);
         CreateWindowW(L"BUTTON", L"Cancel",
                       WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-                      300, 510, 90, 30, hwnd, reinterpret_cast<HMENU>(IDC_CANCEL), g_inst, nullptr);
+                      300, 510, 90, 30, hwnd, ControlId(IDC_CANCEL), g_inst, nullptr);
 
         return 0;
     }
