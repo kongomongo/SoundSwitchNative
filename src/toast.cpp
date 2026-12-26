@@ -1,4 +1,5 @@
 #include "toast.h"
+#include "resource.h"
 #include <objidl.h>
 #include <algorithm>
 
@@ -90,8 +91,7 @@ void DrawCard(Graphics& g, const ToastSettings& settings, int width,
     g.FillPath(&background, &card);
     g.DrawPath(&border, &card);
 
-    // Header
-    DrawDeviceIcon(g, mic, 15, 13, 19, white);
+    // Header (the app icon is drawn by DrawAppIcon)
     DrawLabel(g, error ? L"Audio switch failed" : L"Audio device switched",
               15.5f, FontStyleBold, white, RectF(41, 11, width - 55.0f, 23));
 
@@ -126,8 +126,21 @@ void DrawCard(Graphics& g, const ToastSettings& settings, int width,
     }
 }
 
+// Draws the app icon into the header, in physical pixels. Loading it at the
+// final size lets Windows pick the best image in the .ico file.
+void DrawAppIcon(HDC dc, HINSTANCE instance, REAL scale) {
+    const int size = static_cast<int>(19 * scale + 0.5f);
+    HICON icon = static_cast<HICON>(LoadImageW(
+        instance, MAKEINTRESOURCEW(IDI_APPICON), IMAGE_ICON, size, size, LR_DEFAULTCOLOR));
+    const bool owned = icon != nullptr;
+    if (!icon) icon = LoadIconW(nullptr, IDI_APPLICATION);
+    DrawIconEx(dc, static_cast<int>(15 * scale + 0.5f), static_cast<int>(13 * scale + 0.5f),
+               icon, size, size, 0, nullptr, DI_NORMAL);
+    if (owned) DestroyIcon(icon);
+}
+
 // Renders into a 32-bit bitmap so the rounded corners are smooth
-bool Render(HWND hwnd, const ToastSettings& settings, int width, ToastKind kind,
+bool Render(HWND hwnd, HINSTANCE instance, const ToastSettings& settings, int width, ToastKind kind,
             const std::wstring& text, POINT pos, SIZE size, REAL scale) {
     BITMAPINFO bi{};
     bi.bmiHeader.biSize        = sizeof(bi.bmiHeader);
@@ -152,7 +165,9 @@ bool Render(HWND hwnd, const ToastSettings& settings, int width, ToastKind kind,
             g.SetTextRenderingHint(TextRenderingHintAntiAlias);
             g.ScaleTransform(scale, scale);
             DrawCard(g, settings, width, kind, text);
+            g.Flush(FlushIntentionSync);
         }
+        DrawAppIcon(dc, instance, scale);
         POINT source{ 0, 0 };
         const BYTE alpha = static_cast<BYTE>(std::clamp(settings.opacity, 20, 100) * 255 / 100);
         BLENDFUNCTION blend{ AC_SRC_OVER, 0, alpha, AC_SRC_ALPHA };
@@ -226,7 +241,7 @@ void ShowToast(HINSTANCE instance, const ToastSettings& settings,
             settings.position == ToastPosition::BottomRight)
             pos.y = area.bottom - size.cy - margin;
 
-        if (Render(g_toast, settings, width, kind, text, pos, size, dpi / 96.0f)) {
+        if (Render(g_toast, instance, settings, width, kind, text, pos, size, dpi / 96.0f)) {
             SetWindowPos(g_toast, HWND_TOPMOST, 0, 0, 0, 0,
                          SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
             SetTimer(g_toast, kTimerId,

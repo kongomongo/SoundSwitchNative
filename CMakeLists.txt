@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(SoundSwitchNative VERSION 0.4.0 LANGUAGES CXX RC)
+project(SoundSwitchNative VERSION 0.5.0 LANGUAGES CXX RC)
 
 configure_file(
     "version.rc.in"

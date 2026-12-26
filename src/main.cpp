@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <fstream>
 #include <sstream>
+#include "resource.h"
 #include "toast.h"
 
 #pragma comment(lib, "ole32.lib")
@@ -24,10 +25,6 @@
 #pragma comment(lib, "shlwapi.lib")
 #pragma comment(lib, "advapi32.lib")
 
-// Resource ID from app.rc (embedded application icon)
-#ifndef IDI_APPICON
-#define IDI_APPICON 101
-#endif
 
 static const CLSID CLSID_CPolicyConfigClient =
 {
