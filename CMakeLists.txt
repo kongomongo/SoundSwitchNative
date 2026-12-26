@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(SoundSwitchNative VERSION 0.3.0 LANGUAGES CXX RC)
+project(SoundSwitchNative VERSION 0.4.0 LANGUAGES CXX RC)
 
 configure_file(
     "version.rc.in"
@@ -9,6 +9,7 @@ configure_file(
 
 add_executable(SoundSwitchNative WIN32
   src/main.cpp
+  src/toast.cpp
   app.rc
   version.rc
 )
@@ -29,6 +30,8 @@ target_link_libraries(SoundSwitchNative PRIVATE
   advapi32
   comctl32
   shlwapi
+  gdi32
+  gdiplus
 )
 
 if(MSVC)

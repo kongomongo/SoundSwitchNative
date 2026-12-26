@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <fstream>
 #include <sstream>
+#include "toast.h"
 
 #pragma comment(lib, "ole32.lib")
 #pragma comment(lib, "uuid.lib")
@@ -96,6 +97,7 @@ struct Config {
     Hotkey captureHotkey { MOD_CONTROL | MOD_ALT, VK_F7  };
     std::vector<ConfigDevice> playbackDevices;
     std::vector<ConfigDevice> captureDevices;
+    ToastSettings toast;
 };
 
 // ---------------------------------------------------------------------------
@@ -203,78 +205,25 @@ HWND    g_hwnd    = nullptr;
 HINSTANCE g_inst  = nullptr;
 Config  g_config;
 HWND    g_settingsHwnd = nullptr;
-HWND    g_toast = nullptr;
-std::wstring g_toastText;
-
-LRESULT CALLBACK ToastProc(HWND h, UINT m, WPARAM w, LPARAM l) {
-    if (m == WM_TIMER) {
-        KillTimer(h, 1);
-        ShowWindow(h, SW_HIDE);
-        return 0;
-    }
-    if (m == WM_PAINT) {
-        PAINTSTRUCT ps;
-        HDC dc = BeginPaint(h, &ps);
-        RECT rc;
-        GetClientRect(h, &rc);
-        FillRect(dc, &rc, static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH)));
-        HFONT font = CreateFontW(-MulDiv(16, GetDpiForWindow(h), 96), 0, 0, 0,
-            FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
-        HGDIOBJ old = SelectObject(dc, font);
-        SetBkMode(dc, TRANSPARENT);
-        SetTextColor(dc, RGB(255, 255, 255));
-        DrawTextW(dc, g_toastText.c_str(), -1, &rc,
-                  DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
-        SelectObject(dc, old);
-        DeleteObject(font);
-        EndPaint(h, &ps);
-        return 0;
-    }
-    return DefWindowProcW(h, m, w, l);
-}
-
-void ShowToast(const std::wstring& text) {
-    // DPI-aware for the toast only, so the settings window is unaffected
-    auto oldCtx = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-
-    MONITORINFO mi{ sizeof(mi) };
-    GetMonitorInfoW(MonitorFromWindow(GetForegroundWindow(), MONITOR_DEFAULTTOPRIMARY), &mi);
-
-    if (!g_toast) {
-        WNDCLASSW wc{};
-        wc.lpfnWndProc = ToastProc;
-        wc.hInstance = g_inst;
-        wc.lpszClassName = L"SoundSwitchToast";
-        RegisterClassW(&wc);
-        g_toast = CreateWindowExW(
-            WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW,
-            wc.lpszClassName, L"", WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, g_inst, nullptr);
-        if (g_toast) SetLayeredWindowAttributes(g_toast, 0, 230, LWA_ALPHA);
-    }
-
-    if (g_toast) {
-        g_toastText = text;
-        // Move to the target monitor first so the DPI is correct
-        SetWindowPos(g_toast, HWND_TOPMOST, mi.rcMonitor.left, mi.rcMonitor.top,
-                     0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
-        int dpi = static_cast<int>(GetDpiForWindow(g_toast));
-        int width = MulDiv(640, dpi, 96), height = MulDiv(56, dpi, 96);
-        SetWindowPos(g_toast, HWND_TOPMOST,
-                     (mi.rcMonitor.left + mi.rcMonitor.right - width) / 2,
-                     mi.rcMonitor.top + MulDiv(32, dpi, 96),
-                     width, height, SWP_NOACTIVATE);
-        ShowWindow(g_toast, SW_SHOWNOACTIVATE);
-        InvalidateRect(g_toast, nullptr, TRUE);
-        SetTimer(g_toast, 1, 2000, nullptr);
-    }
-
-    SetThreadDpiAwarenessContext(oldCtx);
-}
 
 void ShowError(HRESULT hr) {
-    wchar_t text[128];
-    swprintf_s(text, L"Audio operation failed (0x%08X).", static_cast<unsigned>(hr));
-    MessageBoxW(g_hwnd, text, L"SoundSwitch Native", MB_OK | MB_ICONERROR);
+    // A toast instead of a message box, which could pull focus from a game
+    wchar_t text[64];
+    swprintf_s(text, L"Error 0x%08X", static_cast<unsigned>(hr));
+    ShowToast(g_inst, g_config.toast, ToastKind::Error, text);
+}
+
+// Makes the device the default and shows the result
+void SwitchTo(EDataFlow flow, const Device& device) {
+    const HRESULT hr = g_audio->SetDefault(device.id);
+    if (FAILED(hr)) {
+        ShowError(hr);
+        return;
+    }
+    if (!g_config.toast.enabled) return;
+    ShowToast(g_inst, g_config.toast,
+              flow == eRender ? ToastKind::Playback : ToastKind::Capture,
+              device.name);
 }
 
 // ---------------------------------------------------------------------------
@@ -452,6 +401,55 @@ Hotkey StringToHotkey(const std::wstring& str) {
 }
 
 // ---------------------------------------------------------------------------
+// Toast option conversion
+// ---------------------------------------------------------------------------
+// Same order as the ToastPosition enum
+const wchar_t* const kPositionNames[] = {
+    L"TopLeft", L"TopCenter", L"TopRight",
+    L"BottomLeft", L"BottomCenter", L"BottomRight"
+};
+
+// Keeps the current value if the text is not a number
+void ReadInt(const std::wstring& text, int& value, int low, int high) {
+    wchar_t* end = nullptr;
+    const long n = wcstol(text.c_str(), &end, 10);
+    if (end != text.c_str())
+        value = static_cast<int>(std::clamp(n, static_cast<long>(low), static_cast<long>(high)));
+}
+
+// "#RRGGBB"
+void ReadColor(const std::wstring& text, COLORREF& color) {
+    if (text.size() != 7 || text[0] != L'#' ||
+        text.find_first_not_of(L"0123456789abcdefABCDEF", 1) != std::wstring::npos)
+        return;
+    const unsigned long n = wcstoul(text.c_str() + 1, nullptr, 16);
+    color = RGB((n >> 16) & 0xFF, (n >> 8) & 0xFF, n & 0xFF);
+}
+
+std::wstring ColorToString(COLORREF color) {
+    wchar_t text[8];
+    swprintf_s(text, L"#%02X%02X%02X",
+               GetRValue(color), GetGValue(color), GetBValue(color));
+    return text;
+}
+
+void ReadToastOption(const std::wstring& key, const std::wstring& val) {
+    ToastSettings& t = g_config.toast;
+    if (key == L"Enabled") t.enabled = (val != L"0");
+    else if (key == L"Width") ReadInt(val, t.width, 280, 900);
+    else if (key == L"Margin") ReadInt(val, t.margin, 0, 500);
+    else if (key == L"DurationMs") ReadInt(val, t.durationMs, 500, 10000);
+    else if (key == L"Opacity") ReadInt(val, t.opacity, 20, 100);
+    else if (key == L"AccentColor") ReadColor(val, t.accent);
+    else if (key == L"Position") {
+        for (int i = 0; i < 6; ++i) {
+            if (_wcsicmp(val.c_str(), kPositionNames[i]) == 0)
+                t.position = static_cast<ToastPosition>(i);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Config load / save (simple INI)
 // ---------------------------------------------------------------------------
 void SaveConfig() {
@@ -468,6 +466,17 @@ void SaveConfig() {
     writeW(L"[Hotkeys]");
     writeW(L"Playback=" + HotkeyToString(g_config.playbackHotkey));
     writeW(L"Capture="  + HotkeyToString(g_config.captureHotkey));
+    writeW(L"");
+
+    const ToastSettings& t = g_config.toast;
+    writeW(L"[Toast]");
+    writeW(t.enabled ? L"Enabled=1" : L"Enabled=0");
+    writeW(L"Width=" + std::to_wstring(t.width));
+    writeW(std::wstring(L"Position=") + kPositionNames[static_cast<int>(t.position)]);
+    writeW(L"Margin=" + std::to_wstring(t.margin));
+    writeW(L"DurationMs=" + std::to_wstring(t.durationMs));
+    writeW(L"Opacity=" + std::to_wstring(t.opacity));
+    writeW(L"AccentColor=" + ColorToString(t.accent));
     writeW(L"");
 
     writeW(L"[PlaybackDevices]");
@@ -495,7 +504,7 @@ void LoadConfig() {
 
     std::wstringstream ss(wcontent);
     std::wstring line;
-    enum class Section { None, Hotkeys, Playback, Capture };
+    enum class Section { None, Hotkeys, Toast, Playback, Capture };
     Section section = Section::None;
 
     while (std::getline(ss, line)) {
@@ -506,6 +515,7 @@ void LoadConfig() {
 
         if (line[0] == L'[') {
             if (line == L"[Hotkeys]") section = Section::Hotkeys;
+            else if (line == L"[Toast]") section = Section::Toast;
             else if (line == L"[PlaybackDevices]") section = Section::Playback;
             else if (line == L"[CaptureDevices]") section = Section::Capture;
             else section = Section::None;
@@ -519,6 +529,10 @@ void LoadConfig() {
             std::wstring val = Trim(line.substr(eq + 1));
             if (key == L"Playback") g_config.playbackHotkey = StringToHotkey(val);
             else if (key == L"Capture") g_config.captureHotkey = StringToHotkey(val);
+        } else if (section == Section::Toast) {
+            auto eq = line.find(L'=');
+            if (eq == std::wstring::npos) continue;
+            ReadToastOption(Trim(line.substr(0, eq)), Trim(line.substr(eq + 1)));
         } else if (section == Section::Playback || section == Section::Capture) {
             // format: 0|id|name   or  1|id|name
             auto p1 = line.find(L'|');
@@ -602,12 +616,12 @@ void SwitchNext(EDataFlow flow) {
     auto live = g_audio->List(flow);
 
     // Build ordered list of candidates that are both enabled and present
-    std::vector<std::wstring> candidates;
+    std::vector<Device> candidates;
     for (const auto& cd : cfgList) {
         if (!cd.enabled) continue;
         for (const auto& ld : live) {
             if (ld.id == cd.id) {
-                candidates.push_back(cd.id);
+                candidates.push_back(ld);
                 break;
             }
         }
@@ -616,15 +630,13 @@ void SwitchNext(EDataFlow flow) {
     if (candidates.size() < 2) return;  // nothing useful to cycle
 
     const auto current = g_audio->DefaultId(flow);
-    auto it = std::find(candidates.begin(), candidates.end(), current);
+    auto it = std::find_if(candidates.begin(), candidates.end(),
+                           [&](const Device& d) { return d.id == current; });
     size_t index = (it == candidates.end())
                        ? 0
                        : (static_cast<size_t>(it - candidates.begin()) + 1) % candidates.size();
 
-    HRESULT hr = g_audio->SetDefault(candidates[index]);
-    ShowToast(L"Switched " + std::wstring(flow == eRender ? L"playback" : L"recording") +
-              L" device to: " + cfgList[index].name);
-    if (FAILED(hr)) ShowError(hr);
+    SwitchTo(flow, candidates[index]);
 }
 
 // ---------------------------------------------------------------------------
@@ -667,19 +679,11 @@ void ShowTrayMenu() {
     if (cmd >= ID_PLAYBACK_BASE && cmd < ID_PLAYBACK_BASE + 100) {
         auto list = g_audio->List(eRender);
         size_t i = cmd - ID_PLAYBACK_BASE;
-        if (i < list.size()) { 
-            HRESULT hr = g_audio->SetDefault(list[i].id); 
-            ShowToast(L"Switched " + std::wstring(L"playback") + L" device to: " + list[i].name);
-            if (FAILED(hr)) ShowError(hr);
-        }            
+        if (i < list.size()) SwitchTo(eRender, list[i]);
     } else if (cmd >= ID_CAPTURE_BASE && cmd < ID_CAPTURE_BASE + 100) {
         auto list = g_audio->List(eCapture);
         size_t i = cmd - ID_CAPTURE_BASE;
-        if (i < list.size()) { 
-            HRESULT hr = g_audio->SetDefault(list[i].id); 
-            ShowToast(L"Switched " + std::wstring(L"playback") + L" recording to: " + list[i].name);
-            if (FAILED(hr)) ShowError(hr);
-        }            
+        if (i < list.size()) SwitchTo(eCapture, list[i]);
     } else if (cmd == ID_SETTINGS) {
         OpenSettings();
     } else if (cmd == ID_EXIT) {
@@ -1082,6 +1086,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
         DispatchMessageW(&msg);
     }
 
+    ShutdownToast();
     CoUninitialize();
     return static_cast<int>(msg.wParam);
 }
