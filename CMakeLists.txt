@@ -1,9 +1,16 @@
 cmake_minimum_required(VERSION 3.20)
-project(SoundSwitchNative VERSION 0.2.0 LANGUAGES CXX RC)
+project(SoundSwitchNative VERSION 0.3.0 LANGUAGES CXX RC)
+
+configure_file(
+    "version.rc.in"
+    "${CMAKE_CURRENT_BINARY_DIR}/version.rc"
+    @ONLY
+)
 
 add_executable(SoundSwitchNative WIN32
   src/main.cpp
   app.rc
+  version.rc
 )
 
 target_compile_features(SoundSwitchNative PRIVATE cxx_std_20)

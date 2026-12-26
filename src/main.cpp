@@ -203,6 +203,73 @@ HWND    g_hwnd    = nullptr;
 HINSTANCE g_inst  = nullptr;
 Config  g_config;
 HWND    g_settingsHwnd = nullptr;
+HWND    g_toast = nullptr;
+std::wstring g_toastText;
+
+LRESULT CALLBACK ToastProc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    if (m == WM_TIMER) {
+        KillTimer(h, 1);
+        ShowWindow(h, SW_HIDE);
+        return 0;
+    }
+    if (m == WM_PAINT) {
+        PAINTSTRUCT ps;
+        HDC dc = BeginPaint(h, &ps);
+        RECT rc;
+        GetClientRect(h, &rc);
+        FillRect(dc, &rc, static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH)));
+        HFONT font = CreateFontW(-MulDiv(16, GetDpiForWindow(h), 96), 0, 0, 0,
+            FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
+        HGDIOBJ old = SelectObject(dc, font);
+        SetBkMode(dc, TRANSPARENT);
+        SetTextColor(dc, RGB(255, 255, 255));
+        DrawTextW(dc, g_toastText.c_str(), -1, &rc,
+                  DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+        SelectObject(dc, old);
+        DeleteObject(font);
+        EndPaint(h, &ps);
+        return 0;
+    }
+    return DefWindowProcW(h, m, w, l);
+}
+
+void ShowToast(const std::wstring& text) {
+    // DPI-aware for the toast only, so the settings window is unaffected
+    auto oldCtx = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+
+    MONITORINFO mi{ sizeof(mi) };
+    GetMonitorInfoW(MonitorFromWindow(GetForegroundWindow(), MONITOR_DEFAULTTOPRIMARY), &mi);
+
+    if (!g_toast) {
+        WNDCLASSW wc{};
+        wc.lpfnWndProc = ToastProc;
+        wc.hInstance = g_inst;
+        wc.lpszClassName = L"SoundSwitchToast";
+        RegisterClassW(&wc);
+        g_toast = CreateWindowExW(
+            WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW,
+            wc.lpszClassName, L"", WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, g_inst, nullptr);
+        if (g_toast) SetLayeredWindowAttributes(g_toast, 0, 230, LWA_ALPHA);
+    }
+
+    if (g_toast) {
+        g_toastText = text;
+        // Move to the target monitor first so the DPI is correct
+        SetWindowPos(g_toast, HWND_TOPMOST, mi.rcMonitor.left, mi.rcMonitor.top,
+                     0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
+        int dpi = static_cast<int>(GetDpiForWindow(g_toast));
+        int width = MulDiv(640, dpi, 96), height = MulDiv(56, dpi, 96);
+        SetWindowPos(g_toast, HWND_TOPMOST,
+                     (mi.rcMonitor.left + mi.rcMonitor.right - width) / 2,
+                     mi.rcMonitor.top + MulDiv(32, dpi, 96),
+                     width, height, SWP_NOACTIVATE);
+        ShowWindow(g_toast, SW_SHOWNOACTIVATE);
+        InvalidateRect(g_toast, nullptr, TRUE);
+        SetTimer(g_toast, 1, 2000, nullptr);
+    }
+
+    SetThreadDpiAwarenessContext(oldCtx);
+}
 
 void ShowError(HRESULT hr) {
     wchar_t text[128];
@@ -555,6 +622,8 @@ void SwitchNext(EDataFlow flow) {
                        : (static_cast<size_t>(it - candidates.begin()) + 1) % candidates.size();
 
     HRESULT hr = g_audio->SetDefault(candidates[index]);
+    ShowToast(L"Switched " + std::wstring(flow == eRender ? L"playback" : L"recording") +
+              L" device to: " + cfgList[index].name);
     if (FAILED(hr)) ShowError(hr);
 }
 
@@ -598,11 +667,19 @@ void ShowTrayMenu() {
     if (cmd >= ID_PLAYBACK_BASE && cmd < ID_PLAYBACK_BASE + 100) {
         auto list = g_audio->List(eRender);
         size_t i = cmd - ID_PLAYBACK_BASE;
-        if (i < list.size()) { HRESULT hr = g_audio->SetDefault(list[i].id); if (FAILED(hr)) ShowError(hr); }
+        if (i < list.size()) { 
+            HRESULT hr = g_audio->SetDefault(list[i].id); 
+            ShowToast(L"Switched " + std::wstring(L"playback") + L" device to: " + list[i].name);
+            if (FAILED(hr)) ShowError(hr);
+        }            
     } else if (cmd >= ID_CAPTURE_BASE && cmd < ID_CAPTURE_BASE + 100) {
         auto list = g_audio->List(eCapture);
         size_t i = cmd - ID_CAPTURE_BASE;
-        if (i < list.size()) { HRESULT hr = g_audio->SetDefault(list[i].id); if (FAILED(hr)) ShowError(hr); }
+        if (i < list.size()) { 
+            HRESULT hr = g_audio->SetDefault(list[i].id); 
+            ShowToast(L"Switched " + std::wstring(L"playback") + L" recording to: " + list[i].name);
+            if (FAILED(hr)) ShowError(hr);
+        }            
     } else if (cmd == ID_SETTINGS) {
         OpenSettings();
     } else if (cmd == ID_EXIT) {
